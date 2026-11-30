@@ -1,13 +1,13 @@
 # Trust-Bounded Governance for LLM-Assisted SDN-IoT Defense — code and data
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24140059.svg)](https://doi.org/10.5281/zenodo.24140059)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24672416.svg)](https://doi.org/10.5281/zenodo.24672416)
 
 Reproducibility package for:
 
 > Jasim, M. R. (2026). *Trust-Bounded Governance for LLM-Assisted SDN-IoT Defense:
 > Formal Safety Guarantees in the Presence of Prompt Injection.* Manuscript submitted to *Computer Networks*.
 >
-> Code and data: https://doi.org/10.5281/zenodo.24140059
+> Code and data: https://doi.org/10.5281/zenodo.24672416
 
 ## Contents
 
