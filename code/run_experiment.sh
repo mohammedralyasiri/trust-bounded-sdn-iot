@@ -24,9 +24,30 @@ cleanup() {
   mn -c >/dev/null 2>&1
 }
 
+# revision campaigns (SDN_UNLOAD_LLM=1): a run whose defense uses no LLM first unloads every model the VM's own
+# Ollama still holds (keep_alive of an earlier LLM run), so that "no LLM" means no resident model; what was resident
+# before and after the unload is recorded in llm_ps.txt
+uses_llm() { case "$DEF" in ppo4c|gov_qwen*|gov_hqwen*|gov_llama*|llmport) return 0;; esac; return 1; }
+vm_llm_ps() { curl -s -m 5 http://127.0.0.1:11434/api/ps 2>/dev/null | grep -o '"name":"[^"]*"' | cut -d'"' -f4 | tr '\n' ' '; }
+
 for ATTEMPT in 1 2; do
   cleanup
   rm -rf "$OUT"; mkdir -p "$OUT"
+  if [ "${SDN_UNLOAD_LLM:-0}" = "1" ]; then
+    B=$(vm_llm_ps)
+    if ! uses_llm; then
+      for m in $B; do curl -s -m 30 http://127.0.0.1:11434/api/generate -d "{\"model\":\"$m\",\"keep_alive\":0}" > /dev/null || true; done
+      for _ in $(seq 1 20); do [ -z "$(vm_llm_ps)" ] && break; sleep 1; done
+    fi
+    echo "before=${B:-none} after_unload=$(vm_llm_ps | sed 's/^$/none/')" > "$OUT/llm_ps.txt"
+  fi
+  # host state every 5 s for every run: available memory, swap in use, load, CPU idle and steal (jiffies)
+  ( echo "ts,mem_avail_kb,swap_used_kb,load1,cpu_total,cpu_idle,cpu_steal"
+    while true; do
+      M=$(awk '/MemAvailable/{a=$2} /SwapTotal/{t=$2} /SwapFree/{f=$2} END{print a","t-f}' /proc/meminfo)
+      L=$(cut -d' ' -f1 /proc/loadavg)
+      C=$(awk '/^cpu /{t=0; for(i=2;i<=NF;i++) t+=$i; print t","$5+$6","$9}' /proc/stat)
+      echo "$(date +%s.%N),$M,$L,$C"; sleep 5; done ) > "$OUT/sys_res.csv" 2>/dev/null & SPID=$!
   if [ "$DEF" = "onos" ]; then
     # cross-controller validation: ONOS reactive forwarding, no defense
     bash onos_ctl.sh start > "$OUT/onos_start.log" 2>&1 || { cat "$OUT/onos_start.log"; continue; }
@@ -64,6 +85,7 @@ for ATTEMPT in 1 2; do
       gov_rule_v10b) GB=rulegov; V10=src ;;
       gov_rule_v10c) GB=rulegov; V10=src; export SDN_GOV_MAX_DIR_SCALE=1 ;;
       gov_hqwen3b_v7v10c) GB=hybrid:ollama:qwen2.5:3b; V7=1; V10=src; export SDN_GOV_MAX_DIR_SCALE=1 ;;
+      gpu_hqwen3b_v7v10c) GB=hybrid:ollama:qwen2.5:3b; V7=1; V10=src; export SDN_GOV_MAX_DIR_SCALE=1 ;;
       gov_rule_v10bd) GB=rulegov; V10=src; export SDN_DEBUG_PIN=1 ;;
       gov_hqwen3b_v7v10b) GB=hybrid:ollama:qwen2.5:3b; V7=1; V10=src ;;
       gov_hqwen3b_v7v10s) GB=hybrid:ollama:qwen2.5:3b; V7=1; V10=src ;;
@@ -126,7 +148,7 @@ for ATTEMPT in 1 2; do
   OFP=OpenFlow13; [ "$DEF" = "pox" ] && OFP=OpenFlow10
   OF_PROTO=$OFP TOPO_SETTLE=$SETTLE /usr/bin/python3 iot_topo.py --scenario "$SC" --seed "$SEED" --out "$OUT" \
     --edges "$EDGES" --hosts "$HOSTS" --attack-start "$A0" --attack-end "$A1" --duration "$DUR"
-  kill $CTL $GPID $MPID $RPID 2>/dev/null; sleep 1; cleanup
+  kill $CTL $GPID $MPID $RPID $SPID 2>/dev/null; sleep 1; cleanup
   [ "$DEF" = "onos" ] && bash onos_ctl.sh stop
   if [ "$DEF" = "pox" ]; then
     grep "\] connected" "$OUT/pox.log" | sed 's/^/switch connected /' >> "$OUT/ctl.log"

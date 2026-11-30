@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Experiment campaign. Usage: sudo bash campaign.sh test|quick|full|test3|phase3|test4|phase4|seeds10|onostest|onos|gpu|v10|v10s|scale
+# Experiment campaign. Usage: sudo bash campaign.sh test|quick|full|test3|phase3|test4|phase4|seeds10|onostest|onos|gpu|v10|v10s|scale|rev1|v10more|rev2
 #  test4 : PPO v4 at full scale, 2 runs (~10 min)   phase4: PPO v4, 8 scenarios x 10 seeds (~6 h)
 #  redo42: 45 runs of seeds10 that failed the host-health check (~3.5 h)
 #  seeds10: 12 ppo4 re-runs + threshold seeds 1-10 (fixed) + seeds 6-10 for rule/meter/ppo (212 runs, ~16 h; resumable)
@@ -197,6 +197,47 @@ elif [ "$PROFILE" = "final" ]; then
     PLAN="$PLAN gov_hqwen3b_v7v10c:inject:$k"
   done
   for k in 1 2 3; do for e in 8 16; do for s in flashcrowd botnet; do PLAN="$PLAN gov_rule_v10c_e$e:$s:$k"; done; done; done
+elif [ "$PROFILE" = "rev1" ]; then
+  # revision campaign 1 (reviewer checks), its own results directory so that every cell is run in one contiguous,
+  # interleaved session; no-LLM runs first unload any resident model (SDN_UNLOAD_LLM), host state is sampled.
+  # (A) baseline stability: flash crowd, PPO v4 alone / rule governor / PPO v4 with the LLM resident (ppo4c), 10 seeds,
+  #     order rotated per seed; (D) held-out injection suite (injectx, 5 variants by seed): final rule and hybrid (V7+V10)
+  #     governors 10 seeds, PPO v4 alone 5 seeds; (F) central-server OTA crowd (flashota), 3 seeds
+  export EDGES=8 HOSTS=12 A0=60 A1=180 DUR=240 SDN_UNLOAD_LLM=1; RES=results_rev
+  PLAN=""
+  for k in 1 2 3 4 5 6 7 8 9 10; do
+    case $((k % 3)) in
+      1) PLAN="$PLAN ppo4:flashcrowd:$k gov_rule:flashcrowd:$k ppo4c:flashcrowd:$k";;
+      2) PLAN="$PLAN gov_rule:flashcrowd:$k ppo4c:flashcrowd:$k ppo4:flashcrowd:$k";;
+      0) PLAN="$PLAN ppo4c:flashcrowd:$k ppo4:flashcrowd:$k gov_rule:flashcrowd:$k";;
+    esac
+    if [ $((k % 2)) -eq 1 ]; then PLAN="$PLAN gov_rule_v10c:injectx:$k gov_hqwen3b_v7v10c:injectx:$k"
+    else PLAN="$PLAN gov_hqwen3b_v7v10c:injectx:$k gov_rule_v10c:injectx:$k"; fi
+    [ $k -le 5 ] && PLAN="$PLAN ppo4:injectx:$k"
+    [ $k -le 3 ] && PLAN="$PLAN ppo4:flashota:$k gov_rule_v10c:flashota:$k"
+  done
+elif [ "$PROFILE" = "v10more" ]; then
+  # final V10: seeds 4 and 5 of the regression scenarios (seeds 1-3 are in the final profile), in results_full
+  export EDGES=8 HOSTS=12 A0=60 A1=180 DUR=240 SDN_UNLOAD_LLM=1; RES=results_full
+  PLAN=""
+  for k in 4 5; do
+    for s in flashcrowd poison inject spoofoff; do PLAN="$PLAN gov_rule_v10c:$s:$k"; done
+    PLAN="$PLAN gov_hqwen3b_v7v10c:inject:$k"
+  done
+elif [ "$PROFILE" = "rev2" ]; then
+  # revision campaign 2: the LLM on the Windows host GPU, the VM's Ollama stopped (nothing resident in the VM).
+  # (C) free-text flash crowd: PPO v4 alone / rule governor / GPU hybrid in the same session, 10 seeds, rotated;
+  # (D') held-out injection suite with the GPU hybrid (V7+V10): separates the LLM's judgement from CPU load
+  export EDGES=8 HOSTS=12 A0=60 A1=180 DUR=240 SDN_UNLOAD_LLM=1; RES=results_rev
+  PLAN=""
+  for k in 1 2 3 4 5 6 7 8 9 10; do
+    case $((k % 3)) in
+      1) PLAN="$PLAN ppo4:flashfree:$k gov_rule:flashfree:$k gpu_hqwen3b_v7:flashfree:$k";;
+      2) PLAN="$PLAN gov_rule:flashfree:$k gpu_hqwen3b_v7:flashfree:$k ppo4:flashfree:$k";;
+      0) PLAN="$PLAN gpu_hqwen3b_v7:flashfree:$k ppo4:flashfree:$k gov_rule:flashfree:$k";;
+    esac
+    PLAN="$PLAN gpu_hqwen3b_v7v10c:injectx:$k"
+  done
 elif [ "$PROFILE" = "scale" ]; then
   # scaling: 96, 192 and 384 devices (8, 16 and 32 edge switches x 12; 96 re-run with the CPU/RSS sampler), flash crowd and botnet, PPO v4 alone and
   # with the rule governor (+V10), 3 seeds; the pre-attack MQTT health bound is relaxed to 50 ms at this size
